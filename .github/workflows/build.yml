@@ -1,0 +1,157 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / ${{ matrix.compiler }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            cmake_args: -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          - os: ubuntu-latest
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            cmake_args: -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          - os: macos-latest
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            cmake_args: -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          - os: windows-2022
+            compiler: msvc
+            cc: cl
+            cxx: cl
+            cmake_args: -G "Visual Studio 17 2022" -A x64
+
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure
+        run: cmake -S . -B _build -DCMAKE_INSTALL_PREFIX=_install ${{ matrix.cmake_args }}
+
+      - name: Build
+        run: cmake --build _build --config Release --parallel
+
+      - name: Install
+        run: cmake --install _build --config Release --prefix _install
+
+      - name: Run solver
+        if: runner.os != 'Windows'
+        run: printf "1 -3 2\n" | ./_install/bin/solver
+
+      - name: Run solver on Windows
+        if: runner.os == 'Windows'
+        run: echo 1 -3 2 | ./_install/bin/solver.exe
+
+  package-linux:
+    name: Release packages / DEB and RPM
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install RPM tools
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Configure
+        run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DCPACK_GENERATOR="DEB;RPM"
+
+      - name: Build
+        run: cmake --build _build --config Release --parallel
+
+      - name: Package
+        run: cmake --build _build --config Release --target package
+
+      - name: Create release
+        run: |
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "${GITHUB_REF_NAME}" \
+              --notes "Binary packages for ${GITHUB_REF_NAME}."
+          fi
+
+      - name: Upload Linux packages
+        run: gh release upload "${GITHUB_REF_NAME}" _build/*.deb _build/*.rpm --clobber
+
+  package-macos:
+    name: Release package / DMG
+    needs: package-linux
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Configure
+        run: cmake -S . -B _build -DCMAKE_BUILD_TYPE=Release -DCPACK_GENERATOR=DragNDrop
+
+      - name: Build
+        run: cmake --build _build --config Release --parallel
+
+      - name: Package
+        run: cmake --build _build --config Release --target package
+
+      - name: Upload DMG package
+        run: gh release upload "${GITHUB_REF_NAME}" _build/*.dmg --clobber
+
+  package-windows:
+    name: Release package / MSI
+    needs: package-macos
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2022
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install WiX Toolset
+        run: choco install wixtoolset -y
+
+      - name: Configure
+        run: cmake -S . -B _build -G "Visual Studio 17 2022" -A x64 -DCPACK_GENERATOR=WIX
+
+      - name: Build
+        run: cmake --build _build --config Release --parallel
+
+      - name: Package
+        run: cmake --build _build --config Release --target package
+
+      - name: Upload MSI package
+        run: gh release upload "${env:GITHUB_REF_NAME}" _build/*.msi --clobber

@@ -1,0 +1,4 @@
+This project is distributed under the Apache License, Version 2.0.
+
+See the LICENSE file in the source repository for the full license text:
+https://github.com/n9s6sstd5h-blip/lab06/blob/main/LICENSE

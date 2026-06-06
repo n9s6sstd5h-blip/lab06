@@ -1,0 +1,4 @@
+Solver is a small command-line application that solves quadratic equations.
+
+The package contains the solver executable built from the formatter and solver
+libraries used in the previous laboratory work.

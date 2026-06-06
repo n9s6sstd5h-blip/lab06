@@ -1,0 +1,9 @@
+_build*/
+_install*/
+artifacts/
+*.deb
+*.rpm
+*.msi
+*.dmg
+*.tar.gz
+*.zip
